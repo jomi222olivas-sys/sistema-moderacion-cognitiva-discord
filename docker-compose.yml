@@ -1,0 +1,151 @@
+version: '3.9'
+
+# ============================================================
+# Sistema de Moderación Cognitiva para Discord
+# Microservices: discord-gateway | nlp-service | moderation-api
+# Infrastructure: Redis Streams | PostgreSQL
+# ============================================================
+
+services:
+
+  # ── Redis ─────────────────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    container_name: modbot_redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    command: redis-server --appendonly yes --requirepass ${REDIS_PASSWORD}
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - modbot_network
+    restart: unless-stopped
+
+  # ── PostgreSQL ────────────────────────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    container_name: modbot_postgres
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./database/init.sql:/docker-entrypoint-initdb.d/01-init.sql
+      - ./database/stored_procedures.sql:/docker-entrypoint-initdb.d/02-procedures.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - modbot_network
+    restart: unless-stopped
+
+  # ── Discord Gateway (Node.js) ──────────────────────────────
+  # High-speed Discord API connection; publishes messages to Redis Streams.
+  discord-gateway:
+    build:
+      context: ./discord-gateway
+      dockerfile: Dockerfile
+    container_name: modbot_discord_gateway
+    environment:
+      - DISCORD_TOKEN=${DISCORD_TOKEN}
+      - DISCORD_CLIENT_ID=${DISCORD_CLIENT_ID}
+      - REDIS_URL=redis://:${REDIS_PASSWORD}@redis:6379
+      - MODERATION_API_URL=http://moderation-api:3000
+      - MODERATION_API_KEY=${MODERATION_API_KEY}
+      - NODE_ENV=production
+      - LOG_LEVEL=${LOG_LEVEL:-info}
+      - TOXICITY_THRESHOLD=${TOXICITY_THRESHOLD:-0.7}
+      - CONTEXT_WINDOW_SIZE=5
+    depends_on:
+      redis:
+        condition: service_healthy
+      moderation-api:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - modbot_network
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512M
+
+  # ── NLP Service (Python + BERT) ────────────────────────────
+  # Consumes messages from Redis, runs BERT toxicity analysis,
+  # publishes moderation actions back to Redis.
+  nlp-service:
+    build:
+      context: ./nlp-service
+      dockerfile: Dockerfile
+    container_name: modbot_nlp_service
+    environment:
+      - REDIS_URL=redis://:${REDIS_PASSWORD}@redis:6379
+      - MODERATION_API_URL=http://moderation-api:3000
+      - MODERATION_API_KEY=${MODERATION_API_KEY}
+      - MODEL_CACHE_DIR=/app/model_cache
+      - TOXICITY_THRESHOLD=${TOXICITY_THRESHOLD:-0.7}
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+    volumes:
+      - model_cache:/app/model_cache   # Persist downloaded model weights
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - modbot_network
+    deploy:
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 4G              # BERT models need significant RAM
+
+  # ── Moderation API (Node.js + PostgreSQL) ─────────────────
+  # REST API for logging moderation actions and querying history.
+  moderation-api:
+    build:
+      context: ./moderation-api
+      dockerfile: Dockerfile
+    container_name: modbot_moderation_api
+    environment:
+      - DATABASE_URL=postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      - MODERATION_API_KEY=${MODERATION_API_KEY}
+      - NODE_ENV=production
+      - PORT=3000
+      - LOG_LEVEL=${LOG_LEVEL:-info}
+    ports:
+      - "3000:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    networks:
+      - modbot_network
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 256M
+
+volumes:
+  redis_data:
+  postgres_data:
+  model_cache:        # Persisted BERT/XLM-RoBERTa model weights
+
+networks:
+  modbot_network:
+    driver: bridge

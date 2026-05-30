@@ -1,0 +1,34 @@
+# Environment secrets
+.env
+
+# Node
+node_modules/
+npm-debug.log*
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+dist/
+build/
+
+# ML model cache (large binary files — pulled at runtime)
+nlp-service/model_cache/
+
+# Docker
+.docker/
+
+# Logs
+*.log
+logs/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+
+# OS
+.DS_Store
+Thumbs.db

@@ -1,0 +1,21 @@
+# ── Core async/web ───────────────────────────────────────────
+fastapi==0.110.0
+uvicorn[standard]==0.27.1
+httpx==0.26.0
+
+# ── Redis ─────────────────────────────────────────────────────
+redis[hiredis]==5.0.1
+
+# ── ML / NLP ──────────────────────────────────────────────────
+# Detoxify: multi-label toxic comment classification (XLM-RoBERTa based)
+detoxify==0.5.2
+# HuggingFace Transformers + PyTorch (CPU build — use torch+cu121 for GPU)
+transformers==4.37.2
+torch==2.2.0
+
+# ── Configuration & Validation ───────────────────────────────
+pydantic==2.6.1
+pydantic-settings==2.1.0
+
+# ── Logging ──────────────────────────────────────────────────
+python-json-logger==2.0.7
